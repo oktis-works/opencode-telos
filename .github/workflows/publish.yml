@@ -79,6 +79,10 @@ jobs:
         if: steps.version_check.outputs.changed == 'true'
         run: npm publish --access public
 
+      - name: Create npm package tarball (.tgz)
+        if: steps.version_check.outputs.changed == 'true'
+        run: npm pack
+
       - name: Create git tag for published version
         if: steps.version_check.outputs.changed == 'true'
         run: |
@@ -86,9 +90,11 @@ jobs:
           git tag "v$VERSION"
           git push origin "v$VERSION"
 
-      - name: Create GitHub Release
+      - name: Create GitHub Release with .tgz asset
         if: steps.version_check.outputs.changed == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version_check.outputs.current_version }}
           generate_release_notes: true
+          files: |
+            *.tgz
