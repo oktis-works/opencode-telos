@@ -1,8 +1,8 @@
 name: Publish to npm
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
 
 permissions:
   contents: write
@@ -22,85 +22,138 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Wait for CI to complete and check result
+      - name: Check if version changed since last release
+        id: version_check
+        run: |
+          # Get current version from package.json
+          CURRENT_VERSION=$(node -p "require('./package.json').version")
+          
+          # Get last published version from npm registry
+          LAST_PUBLISHED=$(npm view @oktis-works/telos-sdd-graph@latest version 2>/dev/null || echo "0.0.0")
+          
+          echo "current_version=$CURRENT_VERSION" >> $GITHUB_OUTPUT
+          echo "last_published=$LAST_PUBLISHED" >> $GITHUB_OUTPUT
+          
+          if [ "$CURRENT_VERSION" = "$LAST_PUBLISHED" ]; then
+            echo "changed=false" >> $GITHUB_OUTPUT
+            echo "Version $CURRENT_VERSION already published, skipping."
+          else
+            echo "changed=true" >> $GITHUB_OUTPUT
+            echo "New version $CURRENT_VERSION detected (last: $LAST_PUBLISHED). Will publish."
+          fi
+
+      - name: Check CI passed on merged PR
+        if: steps.version_check.outputs.changed == 'true'
         uses: actions/github-script@v7
         with:
           script: |
             const { owner, repo } = context.repo;
-            const tag = context.payload.release.tag_name;
+            const sha = context.sha;
             
-            // Get the commit SHA for the release tag
-            const { data: ref } = await github.rest.git.getRef({
-              owner, repo, ref: `tags/${tag}`
+            // Find the PR that was merged to produce this commit
+            const { data: commits } = await github.rest.repos.listCommits({
+              owner, repo, sha, per_page: 1
             });
-            const sha = ref.object.sha;
             
-            // Wait for CI to complete SUCCESSFULLY (poll for up to 10 minutes)
-            const maxWaitMs = 10 * 60 * 1000;
-            const pollIntervalMs = 15000;
-            const startTime = Date.now();
-            
-            let ciRun = null;
-            while (Date.now() - startTime < maxWaitMs) {
-              const { data: runs } = await github.rest.actions.listWorkflowRunsForRepo({
-                owner, repo,
-                workflow_id: 'ci.yml',
-                head_sha: sha,
-                status: 'completed',
-                per_page: 5
-              });
-              
-              // Find a successful run for this commit
-              const successRun = runs.workflow_runs.find(r => r.conclusion === 'success');
-              if (successRun) {
-                ciRun = successRun;
-                break;
-              }
-              
-              console.log(`Waiting for CI to complete successfully... (${Math.round((Date.now() - startTime) / 1000)}s elapsed)`);
-              await new Promise(r => setTimeout(r, pollIntervalMs));
-            }
-            
-            if (!ciRun) {
-              core.setFailed('Timeout: CI did not complete successfully within 10 minutes');
+            if (commits.length === 0) {
+              core.setFailed('Could not find commit');
               return;
             }
             
-            console.log(`CI passed for ${sha} (run ${ciRun.id})`);
+            const commit = commits[0];
+            const mergeCommitMessage = commit.commit.message;
+            
+            // Extract PR number from merge commit message (format: "Merge pull request #123 from ...")
+            const prMatch = mergeCommitMessage.match(/Merge pull request #(\d+)/);
+            if (!prMatch) {
+              core.setFailed('This commit is not a merge commit from a PR. Cannot verify CI status.');
+              return;
+            }
+            
+            const prNumber = parseInt(prMatch[1], 10);
+            console.log(`Found merged PR #${prNumber}`);
+            
+            // Get the PR's check runs directly (PR has its own check runs)
+            const { data: checkRuns } = await github.rest.checks.listForRef({
+              owner, repo, ref: sha, per_page: 100
+            });
+            
+            // Also try to get check runs from the PR itself (more reliable for PR CI)
+            let ciCheck = checkRuns.check_runs.find(r => r.name === 'CI' || r.name.includes('CI'));
+            
+            if (!ciCheck) {
+              // Fallback: try to get check runs from the PR's head commit
+              try {
+                const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+                const headSha = pr.head.sha;
+                const { data: prCheckRuns } = await github.rest.checks.listForRef({
+                  owner, repo, ref: headSha, per_page: 100
+                });
+                ciCheck = prCheckRuns.check_runs.find(r => r.name === 'CI' || r.name.includes('CI'));
+              } catch (e) {
+                console.log('Could not fetch PR check runs:', e.message);
+              }
+            }
+            
+            if (!ciCheck) {
+              core.setFailed('No CI check run found for PR #' + prNumber);
+              return;
+            }
+            
+            if (ciCheck.conclusion !== 'success') {
+              core.setFailed(`CI failed for PR #${prNumber} (conclusion: ${ciCheck.conclusion}). Cannot publish.`);
+              return;
+            }
+            
+            console.log(`CI passed for PR #${prNumber} (check run: ${ciCheck.name}, sha: ${ciCheck.head_sha})`);
 
       - name: Setup Bun
+        if: steps.version_check.outputs.changed == 'true'
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
       - name: Setup Node.js
+        if: steps.version_check.outputs.changed == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
+        if: steps.version_check.outputs.changed == 'true'
         run: npm ci
 
       - name: Run typecheck
+        if: steps.version_check.outputs.changed == 'true'
         run: npm run typecheck
 
       - name: Run tests
+        if: steps.version_check.outputs.changed == 'true'
         run: npm run test
 
       - name: Build
+        if: steps.version_check.outputs.changed == 'true'
         run: npm run build
 
       - name: Update npm to latest for OIDC support
+        if: steps.version_check.outputs.changed == 'true'
         run: npm install -g npm@latest
 
       - name: Publish to npm (Trusted Publishing / OIDC)
+        if: steps.version_check.outputs.changed == 'true'
         run: npm publish --access public
 
-      - name: Pack for release asset
-        run: npm pack --pack-destination .
+      - name: Create git tag for published version
+        if: steps.version_check.outputs.changed == 'true'
+        run: |
+          VERSION=${{ steps.version_check.outputs.current_version }}
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
 
-      - name: Upload tgz to release
+      - name: Create GitHub Release
+        if: steps.version_check.outputs.changed == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: "*.tgz"
+          tag_name: v${{ steps.version_check.outputs.current_version }}
+          generate_release_notes: true

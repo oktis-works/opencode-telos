@@ -11,6 +11,18 @@ This project uses a **manual release workflow** with CI validation. The publish 
 3. **Create release manually** (tag + GitHub Release)
 4. **Publish workflow triggers** → validates CI passed → publishes to npm + uploads .tgz to release
 
+### ⚠️ CRITICAL: Version Sync Required Before Release
+
+**ALWAYS run `bun run version:sync` after editing package.json version.**
+This script syncs the version to:
+- `src/version.ts` (PLUGIN_VERSION)
+- `marketplace.json`
+
+**Failure to run this causes:**
+- Version mismatch between package.json, src/version.ts, and marketplace.json
+- Build failures or incorrect version in published package
+- CI/test failures due to version drift
+
 ### Required Steps for Release
 
 ```bash
@@ -20,9 +32,9 @@ git pull
 
 # 2. Bump version in package.json (follows semver)
 # Edit package.json version field, then:
-bun run version:sync  # syncs version to src/version.ts and marketplace.json
+bun run version:sync  # ⚠️ MANDATORY - syncs version to src/version.ts and marketplace.json
 
-# 3. Commit version bump
+# 3. Commit version bump (verify sync worked!)
 git add -A
 git commit -m "chore: bump version to X.Y.Z"
 git push origin main
@@ -37,6 +49,14 @@ git push origin vX.Y.Z
 # 6. Create GitHub Release (triggers publish workflow)
 gh release create vX.Y.Z --generate-notes
 # Or create via GitHub UI: Releases → Create new release → select tag → Generate notes → Publish
+```
+
+### Verify Version Sync After Running
+```bash
+# Quick verification - all three should match
+cat package.json | grep '"version"'
+cat src/version.ts | grep PLUGIN_VERSION
+cat marketplace.json | grep '"version"'
 ```
 
 ### Publish Workflow Behavior
