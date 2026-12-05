@@ -73,15 +73,30 @@ jobs:
             const prNumber = parseInt(prMatch[1], 10);
             console.log(`Found merged PR #${prNumber}`);
             
-            // Get the PR's check runs (CI status)
+            // Get the PR's check runs directly (PR has its own check runs)
             const { data: checkRuns } = await github.rest.checks.listForRef({
               owner, repo, ref: sha, per_page: 100
             });
             
-            // Find CI workflow check run
-            const ciCheck = checkRuns.check_runs.find(r => r.name === 'CI' || r.name.includes('CI'));
+            // Also try to get check runs from the PR itself (more reliable for PR CI)
+            let ciCheck = checkRuns.check_runs.find(r => r.name === 'CI' || r.name.includes('CI'));
+            
             if (!ciCheck) {
-              core.setFailed('No CI check run found for this merge commit');
+              // Fallback: try to get check runs from the PR's head commit
+              try {
+                const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+                const headSha = pr.head.sha;
+                const { data: prCheckRuns } = await github.rest.checks.listForRef({
+                  owner, repo, ref: headSha, per_page: 100
+                });
+                ciCheck = prCheckRuns.check_runs.find(r => r.name === 'CI' || r.name.includes('CI'));
+              } catch (e) {
+                console.log('Could not fetch PR check runs:', e.message);
+              }
+            }
+            
+            if (!ciCheck) {
+              core.setFailed('No CI check run found for PR #' + prNumber);
               return;
             }
             
@@ -90,7 +105,7 @@ jobs:
               return;
             }
             
-            console.log(`CI passed for PR #${prNumber} (check run: ${ciCheck.name})`);
+            console.log(`CI passed for PR #${prNumber} (check run: ${ciCheck.name}, sha: ${ciCheck.head_sha})`);
 
       - name: Setup Bun
         if: steps.version_check.outputs.changed == 'true'
