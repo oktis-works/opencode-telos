@@ -197,7 +197,7 @@ describe("V2 SDK — host registration", () => {
     ])
     expect(harness.tools.size).toBe(TOOL_COUNT)
     expect(result.effectiveNames.size).toBe(TOOL_COUNT)
-    expect(harness.commands.map((c) => c.name)).toContain("sdd")
+    expect(harness.commands.map((c) => c.name)).toContain("sdd.status")
   })
 
   it("registers every documented hook", async () => {
@@ -277,8 +277,8 @@ describe("V2 SDK — host registration", () => {
     const harness = createHarness()
     await registerSddV2(harness.ctx, harness.ctx.location.directory)
 
-    const command = harness.commands.find((c) => c.name === "sdd")!
-    await command.execute({ sessionID: "ses_test", prompt: { text: "status" }, delivery: "steer" })
+    const command = harness.commands.find((c) => c.name === "sdd.status")!
+    await command.execute({ sessionID: "ses_test", prompt: { text: "" }, delivery: "steer" })
 
     expect(harness.synthetics).toHaveLength(1)
     expect(harness.synthetics[0].resume).toBe(false)
@@ -290,8 +290,8 @@ describe("V2 SDK — host registration", () => {
     const harness = createHarness({ failSynthetic: true })
     await registerSddV2(harness.ctx, harness.ctx.location.directory)
 
-    const command = harness.commands.find((c) => c.name === "sdd")!
-    await command.execute({ sessionID: "ses_test", prompt: { text: "on" }, delivery: "steer" })
+    const command = harness.commands.find((c) => c.name === "sdd.on")!
+    await command.execute({ sessionID: "ses_test", prompt: { text: "" }, delivery: "steer" })
 
     expect(harness.synthetics).toHaveLength(0)
     expect(harness.prompts).toHaveLength(1)

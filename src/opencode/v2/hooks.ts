@@ -43,6 +43,7 @@ import {
   runSddCommand,
   SDD_COMMAND_DESCRIPTION,
   SDD_COMMAND_NAME,
+  type SddCommandInput,
 } from "../command.js"
 import { sddDebug } from "../../sdd/log.js"
 
@@ -241,40 +242,130 @@ export async function registerSddV2(
     if (allowed) permissionEvent.effect = "allow"
   })
 
-  // ── `/sdd` command ───────────────────────────────────────────────────────
-  await ctx.command.transform((editor) => {
-    editor.add({
-      name: SDD_COMMAND_NAME,
-      description: SDD_COMMAND_DESCRIPTION,
-      execute: async ({ sessionID, prompt, delivery }) => {
-        // The plugin owns the command, so it is executed here — no LLM turn.
-        // `runSddCommand` is the deterministic router for every subcommand.
-        // The host hands over the parsed command name plus `prompt.text`, which
-        // it may or may not still prefix with `sdd`. Normalize both into the
-        // canonical `sdd <sub>` form.
-        const args = `${prompt?.text ?? ""}`.replace(/^[/\s]+/, "").trim().toLowerCase()
-        const raw = args.startsWith(SDD_COMMAND_NAME) ? args : `${SDD_COMMAND_NAME} ${args}`.trim()
-        const result = runSddCommand(projectDir, raw, sessionID)
-        if (!result.matched) return
+  // ── `/sdd` subcommands ────────────────────────────────────────────────────
+  // Register each subcommand as a separate V2 command so they appear in the
+  // command palette. This mirrors the TUI approach (sdd.viz, sdd.status, etc.)
+  // and avoids the single "sdd" command with internal routing.
 
-        try {
-          // `resume: false` records the message durably in the session inbox
-          // without scheduling a model request, which is what makes
-          // `/sdd status` genuinely free.
-          await ctx.session.synthetic({ sessionID, text: result.inline, resume: false })
-        } catch (error) {
-          if (options.debug) sddDebug("v2", `synthetic delivery failed: ${String(error)}`)
-          // Fall back to a normal prompt for hosts without synthetic messages.
-          // The command has already been executed; the model may only phrase the
-          // result, never decide or repeat the side effect.
-          await ctx.session.prompt({
-            sessionID,
-            text: "The SDD command was already executed. Do not call tools. Reply with one short sentence confirming exactly this result:\n\n" + result.inline,
-            delivery,
-          })
-        }
-      },
-    })
+  const subcommands = [
+    {
+      id: "sdd.panel",
+      name: "sdd panel",
+      description: "Show the SDD command panel with all subcommands",
+      args: false,
+      raw: "sdd panel",
+    },
+    {
+      id: "sdd.on",
+      name: "sdd on",
+      description: "Enable SDD enforcement",
+      args: false,
+      raw: "sdd on",
+    },
+    {
+      id: "sdd.off",
+      name: "sdd off",
+      description: "Disable SDD enforcement",
+      args: false,
+      raw: "sdd off",
+    },
+    {
+      id: "sdd.status",
+      name: "sdd status",
+      description: "Show current SDD toggle state",
+      args: false,
+      raw: "sdd status",
+    },
+    {
+      id: "sdd.renew",
+      name: "sdd renew",
+      description: "Renew the active workflow window (keeps the same Change)",
+      args: false,
+      raw: "sdd renew",
+    },
+    {
+      id: "sdd.cache_reset",
+      name: "sdd cache_reset",
+      description: "Clear caches without killing the session",
+      args: false,
+      raw: "sdd cache_reset",
+    },
+    {
+      id: "sdd.viz",
+      name: "sdd viz",
+      description: "Start or manage the Knowledge Graph dashboard",
+      args: true,
+      raw: "sdd viz",
+    },
+    {
+      id: "sdd.tasks",
+      name: "sdd tasks",
+      description: "View and manage the Kanban task board",
+      args: true,
+      raw: "sdd tasks",
+    },
+    {
+      id: "sdd.export",
+      name: "sdd export",
+      description: "Export the reverse-engineering target backlog to a new project",
+      args: true,
+      raw: "sdd export",
+    },
+    {
+      id: "sdd.acceptance",
+      name: "sdd acceptance",
+      description: "Human acceptance criteria management",
+      args: true,
+      raw: "sdd acceptance",
+    },
+    {
+      id: "sdd.guide",
+      name: "sdd guide",
+      description: "Register human guidance for a graph node",
+      args: true,
+      raw: "sdd guide",
+    },
+  ]
+
+  // Helper to execute a subcommand and deliver result via synthetic message
+  const executeSubcommand = async (
+    projectDir: string,
+    sessionID: string,
+    rawInput: string,
+    delivery: "steer" | "queue",
+  ) => {
+    const result = runSddCommand(projectDir, rawInput, sessionID)
+    if (!result.matched) return false
+
+    try {
+      await ctx.session.synthetic({ sessionID, text: result.inline, resume: false })
+    } catch {
+      await ctx.session.prompt({
+        sessionID,
+        text: "The SDD command was already executed. Do not call tools. Reply with one short sentence confirming exactly this result:\n\n" + result.inline,
+        delivery,
+      })
+    }
+    return true
+  }
+
+  // Register each subcommand as a separate V2 command
+  await ctx.command.transform((editor) => {
+    for (const sub of subcommands) {
+      editor.add({
+        name: sub.id,
+        description: sub.description,
+        execute: async ({ sessionID, prompt, delivery }) => {
+          // Build the raw input: "sdd subcommand [args]"
+          // prompt.text contains the user's input after the slash command name
+          // e.g., for "/sdd viz stop", prompt.text = "stop"
+          const args = `${prompt?.text ?? ""}`.replace(/^[/\s]+/, "").trim()
+          const subcommandName = sub.name.replace("sdd ", "")
+          const raw = args ? `sdd ${subcommandName} ${args}` : `sdd ${subcommandName}`
+          await executeSubcommand(projectDir, sessionID, raw, delivery)
+        },
+      })
+    }
   })
 
   return {
