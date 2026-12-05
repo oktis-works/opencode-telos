@@ -25,28 +25,39 @@ This script syncs the version to:
 
 ### Required Steps for Release
 
+Release branches must follow the pattern `release/vX.Y.Z` (for example `release/v3.4.7`).
+
 ```bash
 # 1. Ensure you're on main with latest changes
 git checkout main
 git pull
 
-# 2. Bump version in package.json (follows semver)
+# 2. Create release branch with the version pattern
+git checkout -b release/vX.Y.Z
+
+# 3. Bump version in package.json (follows semver)
 # Edit package.json version field, then:
 bun run version:sync  # ⚠️ MANDATORY - syncs version to src/version.ts and marketplace.json
 
-# 3. Commit version bump (verify sync worked!)
+# 4. Commit version bump (verify sync worked!)
 git add -A
 git commit -m "chore: bump version to X.Y.Z"
-git push origin main
+git push origin release/vX.Y.Z
 
-# 4. WAIT for CI to complete successfully on this commit
+# 5. Open PR → wait for CI to pass ✅
+# Branch protection requires CI to pass before merge
+
+# 6. Merge PR (squash or merge commit)
+# This pushes merge commit to main
+
+# 7. Wait for CI to complete successfully on the merge commit
 # Check: https://github.com/<owner>/<repo>/actions
 
-# 5. Create and push tag (must match version in package.json)
+# 8. Create and push tag (must match version in package.json)
 git tag vX.Y.Z
 git push origin vX.Y.Z
 
-# 6. Create GitHub Release (triggers publish workflow)
+# 9. Create GitHub Release (triggers publish workflow)
 gh release create vX.Y.Z --generate-notes
 # Or create via GitHub UI: Releases → Create new release → select tag → Generate notes → Publish
 ```
@@ -70,10 +81,11 @@ The `.github/workflows/publish.yml` workflow:
 ### Important Rules
 
 1. **Never publish without CI passing** - the workflow enforces this automatically
-2. **Tag must match package.json version** - `v3.4.6` for version `3.4.6`
-3. **Run `version:sync` after version bump** - keeps `src/version.ts` and `marketplace.json` in sync
-4. **Release creation is manual** - gives you control over timing and release notes
-4. **Trusted Publisher (OIDC)** - no npm token needed, uses GitHub Actions OIDC
+2. **Release branch must follow `release/vX.Y.Z`** - for example `release/v3.4.7`
+3. **Tag must match package.json version** - `v3.4.6` for version `3.4.6`
+4. **Run `version:sync` after version bump** - keeps `src/version.ts` and `marketplace.json` in sync
+5. **Release creation is manual** - gives you control over timing and release notes
+6. **Trusted Publisher (OIDC)** - no npm token needed, uses GitHub Actions OIDC
 
 ### Commands Reference
 
@@ -87,11 +99,11 @@ bun run test         # Run tests
 bun run build        # Build (runs version:sync + tsc + copy assets)
 bun run version:sync # Sync package.json version to src/version.ts and marketplace.json
 
-# Release preparation
+# Release preparation (in release branch)
 bun run version:sync  # After editing package.json version
 git add -A && git commit -m "chore: bump version to X.Y.Z"
-git push origin main
-# Wait for CI ✅
+git push origin release/vX.Y.Z
+# Open PR → wait for CI ✅ → merge → wait for CI on main → tag → release
 git tag vX.Y.Z && git push origin vX.Y.Z
 gh release create vX.Y.Z --generate-notes
 ```
